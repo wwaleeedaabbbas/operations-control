@@ -1,0 +1,46 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Operations Control Centers | Pixel AI Solutions</title>
+  <meta name="description" content="Operations control center interactive workflow demo by Pixel AI Solutions. Sample data only.">
+  <link rel="icon" href="/pixel-p.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="/styles.css">
+</head>
+<body>
+  <header class="pxd pxd-brand">
+    <a href="https://pixelaisolutions.com"><img src="/pixel-p.svg" width="25" height="40" alt="">Pixel AI Solutions</a>
+    <a class="pxd-back" href="https://pixelaisolutions.com/services#operations-control-video">&larr; Back to services</a>
+  </header>
+
+  <main class="pxd">
+    <section class="pxd-hero">
+      <span class="pxd-badge">Mock demo &middot; sample data</span>
+      <h1>One workspace for the queues, the approvals and the bulk fixes your team runs in a spreadsheet.</h1>
+      <p>Try an operations control center. Work a queue as an agent, send items for approval, review a bulk update before it is applied, and see how roles, limits and confirmations keep every change traceable.</p>
+    </section>
+    <ol class="pxd-steps"><li>Choose your role</li><li>Work items, approve, bulk update</li><li>Check the record</li></ol>
+    <p class="pxd-sample-note">This demo runs on invented data (Kestrel Fulfilment, its orders and its fictional staff) with a fixed sample date of 1 Dec 2026. Approval rules, limits and confirmations are fixed examples. No real money moves, nothing is stored, and nothing you do leaves your browser. A live control center uses your records, queues, approval rules, roles and brand, and connects to your own systems.</p>
+
+    <div class="pxd-columns">
+      <aside class="pxd-panel" aria-labelledby="who-title">
+        <h2 id="who-title">1. Who are you?</h2>
+        <div class="pxd-roles" id="roles" role="group" aria-label="Working as"></div>
+        <p class="pxd-small" id="role-note"></p>
+        <h3>Your brand colour</h3>
+        <div class="pxd-swatches" id="swatches" role="group" aria-label="Control center brand colour"></div>
+        <h3>Guided walk-throughs</h3>
+        <div class="pxd-list" id="scenarios"></div>
+        <div class="pxd-actions"><button type="button" class="pxd-secondary" id="reset">Reset the demo</button></div>
+      </aside>
+
+      <section class="pxd-stage" aria-label="Operations control center">
+        <div class="pxd-caption" id="caption" role="status" aria-live="polite" hidden></div>
+        <div class="oc" id="portal"></div>
+      </section>
+    </div>
+  </main>
+  <script type="module" src="/app.js"></script>
+</body>
+</html>
