@@ -1,4 +1,5 @@
-import { FIRM, TODAY, USERS, OPS, BULK_LIMIT, SCENARIOS, STATUS_LABEL, newState, act, queue, queueCounts, nextStep, whyLevel, approvalLevel, canDecide, levelLabel, overdue, daysLate, itemHistory, orderOf, previewBulk, needsTidyCarrier, needsTidy, fmtDate, money, runStep, batchLevel } from './engine.js';
+import { FIRM, TODAY, USERS, OPS, BULK_LIMIT, SCENARIOS, STATUS_LABEL, newState, act, queue, queueCounts, nextStep, whyLevel, approvalLevel, canDecide, levelLabel, overdue, daysLate, itemHistory, orderOf, previewBulk, needsTidyCarrier, needsTidy, fmtDate, money, runStep, batchLevel, planOrders, ruleParse, importOrders, restoreOrders, briefContext, ORDER_STATUSES, CARRIERS, WAREHOUSES } from './engine.js';
+import { aiStatus, aiPlan, aiBrief } from './ai-client.js';
 
 const $ = (id) => document.getElementById(id);
 const reduce = matchMedia('(prefers-reduced-motion: reduce)').matches;
@@ -19,6 +20,32 @@ const COLOURS = [['#1f5fbf', '#e8f0fc', 'Blue'], ['#0f766e', '#e2f4f1', 'Teal'],
 let S = newState(), who = 'maya', tab = 'queue', toast = null, accent = 0;
 let lane = 'all', mine = false, sel = 'W-101', picked = new Set(), orderFilter = 'all', op = 'tidy-carrier', opValue = '';
 let token = 0, drafts = {}, focusKey = null;
+let AI = { live: false, label: null, checked: false }, cmdBusy = false, cmdPlan = null, briefs = {}, briefBusy = {}, csvOpen = false;
+const EXAMPLES = ['Tidy every carrier name', 'Put all South orders over $300 on hold', 'Move held orders to the North warehouse', 'Switch held orders to DHL Express', 'Cancel KF-2004 and KF-2012'];
+const aiBadge = () => (!AI.checked ? chip('plain', 'Checking AI…') : AI.live ? chip('ok', `AI on · ${AI.label}`) : chip('plain', 'AI off · built-in parser'));
+async function runCommand(text) {
+  text = String(text || '').trim(); if (!text || cmdBusy) return; cmdBusy = true; cmdPlan = null; toast = null; render();
+  let plan = null, by = 'Built-in parser', note = null;
+  if (AI.live) {
+    try { const out = await aiPlan(text, S.orders.slice(0, 25).map(({ id, customer, status, warehouse, carrier, value }) => ({ id, customer, status, warehouse, carrier, value })), { ops: Object.keys(OPS), carriers: CARRIERS, warehouses: WAREHOUSES, statuses: ORDER_STATUSES }); plan = out.plan; by = out.provider; if (!plan.op) { note = plan.explanation; plan = null; } }
+    catch (e) { note = e.reason === 'rate_limited' ? 'The AI is busy (rate limit), so the built-in parser read your command.' : 'The AI did not respond, so the built-in parser read your command.'; }
+  }
+  if (!plan) { const rp = ruleParse(text); if (rp.op) { plan = rp; by = 'Built-in parser'; } }
+  cmdBusy = false;
+  if (!plan) { cmdPlan = { ok: false, text, msg: note || 'I could not turn that into a bulk update. Try one of the examples.' }; render(); return; }
+  const r = planOrders(S, plan);
+  if (!r.ok) { cmdPlan = { ok: false, text, msg: r.reason }; render(); return; }
+  op = r.op; opValue = r.value || ''; picked = new Set(r.ids); orderFilter = 'all'; drafts.op = op; drafts.opv = opValue; drafts.confirm = '';
+  cmdPlan = { ok: true, text, by, label: r.label, scope: r.scope, count: r.ids.length, explanation: plan.explanation, note, confidence: plan.confidence };
+  drafts.cmd = ''; render();
+}
+async function brief(it) {
+  if (!AI.live || briefBusy[it.id]) return; briefBusy[it.id] = true; render();
+  try { const out = await aiBrief(briefContext(S, it)); briefs[it.id] = { ...out.brief, provider: out.provider, status: it.status }; }
+  catch (e) { briefs[it.id] = { error: e.reason === 'rate_limited' ? 'The AI is busy right now (rate limit). Try again in a minute.' : 'The AI did not respond.' }; }
+  delete briefBusy[it.id]; render();
+}
+function selectItem(id) { sel = id; toast = null; render(); const it = S.items.find((x) => x.id === id); if (it && !briefs[id] && it.status !== 'done') brief(it); }
 const user = () => USERS[who];
 const rank = () => ({ agent: 0, lead: 1, admin: 2 }[user().type]);
 
@@ -52,7 +79,7 @@ function render() {
   portal.replaceChildren(...[
     h('div', { class: 'oc-top' }, h('div', { class: 'oc-logo', 'aria-hidden': 'true' }, 'K'), h('div', { class: 'oc-brand' }, h('strong', null, FIRM), h('span', null, 'Operations control')),
       h('div', { class: 'oc-user' }, `${user().name} · ${user().title}`, h('br'), `Sample date ${fmtDate(TODAY)}`)),
-    h('div', { class: 'oc-tabs', role: 'tablist' }, tabs.map(([k, label]) => h('button', { type: 'button', class: 'oc-tab', role: 'tab', 'aria-selected': String(tab === k), onclick: () => { tab = k; toast = null; render(); } }, label, k === 'approvals' && n ? h('span', { class: 'oc-badge', 'aria-label': `${n} waiting for you` }, n) : null))),
+    h('div', { class: 'oc-tabs', role: 'tablist' }, tabs.map(([k, label]) => h('button', { type: 'button', class: 'oc-tab', role: 'tab', 'aria-selected': String(tab === k), onclick: () => { tab = k; toast = null; render(); } }, label, k === 'approvals' && n ? h('span', { class: 'oc-badge', 'aria-label': `${n} waiting for you` }, n) : null)), h('span', { class: 'oc-ai' }, aiBadge())),
     toast ? h('div', { class: 'oc-toast ' + (toast.ok ? 'ok' : 'bad'), role: 'status' }, toast.text) : null,
     h('div', { class: 'oc-body', role: 'tabpanel' }, tab === 'queue' ? queuePanel() : tab === 'bulk' ? bulkPanel() : tab === 'approvals' ? approvalsPanel() : activityPanel()),
   ].filter(Boolean));
@@ -72,7 +99,7 @@ function queuePanel() {
     h('div', { class: 'oc-lanes', role: 'group', 'aria-label': 'Queue' }, lanes.map(([k, l, n]) => h('button', { type: 'button', class: 'oc-lane', 'aria-pressed': String(lane === k), onclick: () => { lane = k; render(); } }, l, h('b', null, n))),
       h('label', { class: 'oc-check' }, h('input', { type: 'checkbox', checked: mine, 'data-key': 'mine', onchange: (e) => { mine = e.target.checked; render(); } }), 'Mine only')),
     h('div', { class: 'oc-split' },
-      h('div', { class: 'oc-list', role: 'list', 'aria-label': 'Work items' }, list.length ? list.map((x) => h('button', { type: 'button', class: 'oc-it', role: 'listitem', 'aria-pressed': String(sel === x.id), onclick: () => { sel = x.id; toast = null; render(); } },
+      h('div', { class: 'oc-list', role: 'list', 'aria-label': 'Work items' }, list.length ? list.map((x) => h('button', { type: 'button', class: 'oc-it', role: 'listitem', 'aria-pressed': String(sel === x.id), onclick: () => selectItem(x.id) },
         h('strong', null, `${x.id} · ${x.title}`), h('small', null, `${x.orderId ? x.orderId + ' · ' : ''}${x.amount != null ? money(x.amount) + ' · ' : ''}due ${fmtDate(x.due)} · ${x.owner ? USERS[x.owner].short : 'unassigned'}`),
         h('div', { class: 'tags' }, chip('plain', STATUS_LABEL[x.status]), prio(x)))) : h('p', { class: 'oc-empty' }, 'Nothing in this queue.')),
       it ? detail(it, u) : h('p', { class: 'oc-empty' }, 'Choose an item.')),
@@ -92,6 +119,7 @@ function detail(it, u) {
       h('div', null, h('small', null, 'Due'), fmtDate(it.due)), h('div', null, h('small', null, 'Owner'), it.owner ? USERS[it.owner].name : 'Unassigned')),
     it.status !== 'done' ? [h('div', { class: 'oc-next' }, h('small', null, 'Next step'), nextStep(S, it)), it.type !== 'address' ? h('p', { class: 'oc-why' }, whyLevel(S, it)) : null] : [h('div', { class: 'oc-next' }, h('small', null, 'Result'), it.result || `Closed: ${it.closedReason}`)],
     it.rejection ? h('div', { class: 'oc-reject' }, `Rejected by ${it.rejection}`) : null,
+    briefBox(it, u),
     h('div', { class: 'oc-actions' },
       it.status === 'new' ? h('button', { type: 'button', class: 'oc-btn', onclick: () => run('claim', { itemId: it.id }) }, 'Claim') : null,
       u.type !== 'agent' && it.status !== 'done' ? [h('select', { class: 'oc-select', 'aria-label': 'Assign to', 'data-key': 'assign:' + it.id, onchange: (e) => { drafts['assign:' + it.id] = e.target.value; } }, Object.values(USERS).map((x) => h('option', { value: x.id, selected: (drafts['assign:' + it.id] || it.owner || 'maya') === x.id }, x.short))),
@@ -111,7 +139,7 @@ function bulkPanel() {
   const def = OPS[op]; if (def.value && !def.value.includes(opValue)) opValue = def.value[0];
   const ids = [...picked].filter((id) => S.orders.some((o) => o.id === id)); const pv = previewBulk(S, u, { op, value: opValue, ids });
   const confirmKey = 'confirm'; const need = pv.confirm;
-  return [h('div', { class: 'oc-bulk' },
+  return [commandCard(), csvCard(), h('div', { class: 'oc-bulk' },
     h('div', null,
       h('div', { class: 'oc-lanes', role: 'group', 'aria-label': 'Filter orders' }, FILTERS.map(([k, l, fn]) => h('button', { type: 'button', class: 'oc-lane', 'aria-pressed': String(orderFilter === k), onclick: () => { orderFilter = k; render(); } }, l, h('b', null, S.orders.filter(fn).length)))),
       h('div', { class: 'oc-actions', style: 'margin:0 0 8px' }, h('button', { type: 'button', class: 'oc-btn ghost small', onclick: () => { for (const o of shown) picked.add(o.id); render(); } }, 'Select all shown'), h('button', { type: 'button', class: 'oc-btn ghost small', onclick: () => { picked.clear(); render(); } }, 'Clear'), h('small', { class: 'oc-sub', style: 'margin:0' }, `${ids.length} selected`)),
@@ -132,6 +160,44 @@ function bulkPanel() {
         : h('p', { class: 'oc-empty', style: 'margin-top:10px' }, 'Select orders on the left to see exactly what would change.'),
       h('p', { class: 'oc-hint' }, 'Nothing is changed until you apply. Locked orders (shipped, delivered, cancelled) are always skipped, with the reason.'))),
   ];
+}
+
+function commandCard() {
+  return h('div', { class: 'oc-card oc-cmd' }, h('h3', null, 'Tell the control center what to do'),
+    h('p', { class: 'oc-sub' }, AI.live ? `Type it in plain English. ${AI.label} turns it into a bulk update, and you review every row below before anything changes. Your limits, approvals and confirmations still apply.` : 'Type it in plain English. The built-in parser turns it into a bulk update, and you review every row below before anything changes.'),
+    h('form', { class: 'oc-cmd-row', onsubmit: (e) => { e.preventDefault(); runCommand(drafts.cmd); } },
+      field('cmd', { type: 'text', class: 'oc-input grow', placeholder: 'e.g. Put all South orders over $300 on hold', maxlength: 300, 'aria-label': 'Command', autocomplete: 'off', disabled: cmdBusy }),
+      h('button', { type: 'submit', class: 'oc-btn', disabled: cmdBusy }, cmdBusy ? 'Planning…' : 'Plan it')),
+    h('div', { class: 'oc-chips' }, EXAMPLES.map((x) => h('button', { type: 'button', class: 'oc-chipbtn', disabled: cmdBusy, onclick: () => runCommand(x) }, x))),
+    cmdBusy ? h('div', { class: 'oc-plan busy' }, h('span', { class: 'oc-dots', 'aria-hidden': 'true' }, h('i'), h('i'), h('i')), AI.live ? `${AI.label} is reading your command…` : 'Reading your command…') : null,
+    cmdPlan ? (cmdPlan.ok
+      ? h('div', { class: 'oc-plan' }, h('div', { class: 'oc-plan-head' }, h('small', null, `Plan · ${cmdPlan.by}`), cmdPlan.confidence ? chip('info', `${Math.round(cmdPlan.confidence * 100)}% sure`) : null),
+          h('strong', null, `${cmdPlan.label} · ${cmdPlan.count} order${cmdPlan.count === 1 ? '' : 's'} selected`), h('span', null, `From "${cmdPlan.text}": ${cmdPlan.scope}.`),
+          cmdPlan.explanation && cmdPlan.by !== 'Built-in parser' ? h('span', { class: 'oc-sub', style: 'margin:0' }, cmdPlan.explanation) : null, cmdPlan.note ? h('span', { class: 'oc-sub', style: 'margin:0' }, cmdPlan.note) : null,
+          h('span', { class: 'oc-sub', style: 'margin:0' }, cmdPlan.count ? 'Check the review on the right, then apply.' : 'No orders match. Try a different command.'))
+      : h('div', { class: 'oc-plan bad' }, h('strong', null, `Not sure what to do with "${cmdPlan.text}"`), h('span', null, cmdPlan.msg))) : null);
+}
+function csvCard() {
+  return h('div', { class: 'oc-card' }, h('div', { class: 'oc-plan-head' }, h('h3', { style: 'margin:0' }, S.imported ? `Your orders (${S.orders.length})` : 'Try it on your own orders'),
+      h('button', { type: 'button', class: 'oc-btn ghost small', onclick: () => { csvOpen = !csvOpen; render(); } }, csvOpen ? 'Close' : 'Paste a CSV'),
+      S.imported ? h('button', { type: 'button', class: 'oc-btn ghost small', onclick: () => { const r = restoreOrders(S, who); picked.clear(); cmdPlan = null; toast = { ok: r.ok, text: r.message }; render(); } }, 'Restore sample orders') : null),
+    csvOpen ? h('div', { class: 'oc-form', style: 'margin-top:10px' },
+      h('p', { class: 'oc-sub', style: 'margin:0' }, 'Columns it understands: id (or order), customer, status, warehouse, carrier, postcode (or zip), value. Up to 200 rows. Statuses: Processing, Held, Picking, Shipped, Delivered, Cancelled. Warehouses: North, South.'),
+      field('csv', { class: 'oc-input', rows: 6, placeholder: 'id,customer,status,warehouse,carrier,postcode,value\nSO-101,Acme Ltd,Processing,North,dhl express,m1 2ab,420', 'aria-label': 'CSV of orders' }, 'textarea'),
+      h('div', { class: 'oc-actions', style: 'margin:0' }, h('label', { class: 'oc-btn ghost small', style: 'position:relative;overflow:hidden' }, 'Choose a .csv file', h('input', { type: 'file', accept: '.csv,text/csv', style: 'position:absolute;inset:0;opacity:0;cursor:pointer', onchange: async (e) => { const f = e.target.files[0]; if (f) { drafts.csv = (await f.text()).slice(0, 200000); render(); } } })),
+        h('button', { type: 'button', class: 'oc-btn small', onclick: () => { const r = importOrders(S, who, drafts.csv); toast = { ok: r.ok, text: r.ok ? r.message + (r.issues.length ? ' ' + r.issues.join(' ') : '') : r.reason }; if (r.ok) { picked.clear(); cmdPlan = null; csvOpen = false; drafts.csv = ''; orderFilter = 'all'; } render(); } }, 'Load orders')),
+      h('p', { class: 'oc-hint', style: 'margin:0' }, 'Orders you paste stay in this browser. A small sample of them (ID, customer, status, warehouse, carrier, value) is sent to the AI with each command so it can understand your data.')) : null);
+}
+function briefBox(it, u) {
+  if (it.status === 'done') return null; const b = briefs[it.id];
+  if (briefBusy[it.id]) return h('div', { class: 'oc-brief' }, h('small', null, `${AI.label} is briefing you`), h('div', { class: 'oc-plan-head' }, h('span', { class: 'oc-dots', 'aria-hidden': 'true' }, h('i'), h('i'), h('i')), h('span', { class: 'oc-sub', style: 'margin:0' }, 'Reading the item, the order and the approval rules…')));
+  if (!b) return AI.live ? h('div', { class: 'oc-actions' }, h('button', { type: 'button', class: 'oc-btn ghost small', onclick: () => brief(it) }, `Brief me (${AI.label})`)) : null;
+  if (b.error) return h('div', { class: 'oc-brief' }, h('span', { class: 'oc-sub', style: 'margin:0' }, b.error), h('button', { type: 'button', class: 'oc-btn ghost small', onclick: () => { delete briefs[it.id]; brief(it); } }, 'Try again'));
+  const stale = b.status !== it.status;
+  return h('div', { class: 'oc-brief' }, h('div', { class: 'oc-plan-head' }, h('small', null, `AI briefing · ${b.provider}`), stale ? h('button', { type: 'button', class: 'oc-btn ghost small', onclick: () => { delete briefs[it.id]; brief(it); } }, 'Refresh') : null),
+    h('p', { style: 'margin:6px 0 0' }, b.summary), b.risks.length ? h('ul', { class: 'oc-risks' }, b.risks.map((r) => h('li', null, r))) : null,
+    b.recommendation ? h('p', { class: 'oc-sub', style: 'margin:6px 0 0' }, h('strong', null, 'Recommended: '), b.recommendation) : null,
+    b.note ? h('div', { class: 'oc-note' }, h('span', null, b.note), h('button', { type: 'button', class: 'oc-btn ghost small', onclick: () => { drafts['close:' + it.id] = b.note.slice(0, 120); drafts['reason:' + it.id] = b.note.slice(0, 120); toast = { ok: true, text: 'Note copied into the reason boxes for this item. Edit it before using it.' }; render(); } }, 'Use this note')) : null);
 }
 
 // ---- Approvals
@@ -190,3 +256,4 @@ async function walk(sc) {
 
 $('reset').addEventListener('click', () => { stopWalk(); S = newState(); who = 'maya'; tab = 'queue'; toast = null; drafts = {}; picked = new Set(); lane = 'all'; mine = false; sel = 'W-101'; op = 'tidy-carrier'; opValue = ''; render(); });
 render();
+aiStatus().then((st) => { AI = { ...st, checked: true }; render(); const it = S.items.find((x) => x.id === sel); if (it && AI.live && !briefs[it.id] && it.status !== 'done') brief(it); });

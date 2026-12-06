@@ -327,3 +327,92 @@ export function runStep(S, st) {
   if (p.batch === 'last') { p.batchId = S.batches[0]?.id; delete p.batch; }
   return act(S, st.as, st.action, p);
 }
+
+
+// ---- plain-English commands: a plan {op, value, filter} is checked strictly here, then shown in the normal review before anything changes
+export const ORDER_STATUSES = ['Processing', 'Held', 'Picking', 'Shipped', 'Delivered', 'Cancelled'];
+const oneOf = (v, list) => list.find((x) => x.toLowerCase() === String(v ?? '').trim().toLowerCase()) || null;
+const listOf = (v, list) => (Array.isArray(v) ? v : v ? [v] : []).map((x) => oneOf(x, list)).filter(Boolean);
+export function planOrders(S, plan) {
+  if (!plan || !OPS[plan.op]) return { ok: false, reason: 'I could not tell what to change. Try "tidy carrier names" or "put held orders on DHL Express".' };
+  const def = OPS[plan.op]; let value = null;
+  if (def.value) { value = oneOf(plan.value, def.value); if (!value) return { ok: false, reason: `Say which value to use: ${def.value.join(', ')}.` }; }
+  const f = plan.filter || {};
+  const statuses = listOf(f.statuses, ORDER_STATUSES), warehouses = listOf(f.warehouses, WAREHOUSES), carriers = listOf(f.carriers, CARRIERS);
+  const ids = (Array.isArray(f.ids) ? f.ids : []).map((x) => String(x).trim().toUpperCase()).filter((x) => /^[A-Z]{1,4}-?\d{1,6}$/.test(x));
+  const vmin = Number.isFinite(Number(f.value_min)) && f.value_min !== null && f.value_min !== '' ? Number(f.value_min) : null;
+  const vmax = Number.isFinite(Number(f.value_max)) && f.value_max !== null && f.value_max !== '' ? Number(f.value_max) : null;
+  const cust = f.customer_contains ? String(f.customer_contains).toLowerCase().slice(0, 40) : null;
+  const match = S.orders.filter((o) => (!ids.length || ids.includes(o.id.toUpperCase())) && (!statuses.length || statuses.includes(o.status)) && (!warehouses.length || warehouses.includes(o.warehouse))
+    && (!carriers.length || carriers.includes(standardCarrier(o.carrier))) && (vmin === null || o.value >= vmin) && (vmax === null || o.value <= vmax) && (!cust || o.customer.toLowerCase().includes(cust))
+    && (!f.needs_tidy || needsTidy(o)) && (!f.needs_tidy_carrier || needsTidyCarrier(o)));
+  const parts = [ids.length ? ids.join(', ') : null, statuses.length ? statuses.join(' or ').toLowerCase() : null, warehouses.length ? `${warehouses.join(' or ')} warehouse` : null, carriers.length ? `on ${carriers.join(' or ')}` : null,
+    vmin !== null ? `worth $${vmin} or more` : null, vmax !== null ? `worth $${vmax} or less` : null, cust ? `customer contains "${cust}"` : null, f.needs_tidy || f.needs_tidy_carrier ? 'that need tidying' : null].filter(Boolean);
+  return { ok: true, op: plan.op, value, ids: match.map((o) => o.id), label: `${def.label}${value ? `: ${value}` : ''}`, scope: parts.length ? `orders ${parts.join(', ')}` : 'all orders' };
+}
+
+// built-in parser, used when the AI is off: handles the common phrasings
+export function ruleParse(text) {
+  const t = ` ${String(text || '').toLowerCase()} `; const filter = {}; let op = null, value = null;
+  const ids = (text.match(/\b[A-Za-z]{1,4}-\d{2,6}\b/g) || []).map((x) => x.toUpperCase()); if (ids.length) filter.ids = ids;
+  if (/\bcancel/.test(t)) op = 'cancel';
+  else if (/\b(release|unhold|un-hold|take off hold)\b/.test(t)) { op = 'hold'; value = 'release'; }
+  else if (/\b(put|place)\b.*\bon hold\b|\bhold\b/.test(t) && !/\bheld\b.*\b(to|on)\b (dhl|ups|royal|fedex|north|south)/.test(t)) { op = 'hold'; value = 'hold'; }
+  else if (/postcode/.test(t)) op = 'tidy-postcode';
+  else if (/(tidy|fix|clean|standardi[sz]e).*(carrier|courier)|carrier names?/.test(t)) op = 'tidy-carrier';
+  else if (/\b(move|transfer|send)\b.*\b(north|south)\b/.test(t)) { op = 'warehouse'; value = /\bto (the )?north\b/.test(t) ? 'North' : /\bto (the )?south\b/.test(t) ? 'South' : (t.match(/\b(north|south)\b(?!.*\b(north|south)\b)/) || [])[1]; }
+  const carrierRe = { 'DHL Express': /\bdhl\b/, UPS: /\bups\b/, 'Royal Mail': /\broyal mail\b/, FedEx: /\bfed ?ex\b/ };
+  const to = t.match(/\b(?:to|on|onto|with|via|use|using)\s+(dhl( express)?|ups|royal mail|fed ?ex)\b/);
+  if (!op && to) op = 'carrier';
+  if (op === 'carrier' && to) value = Object.keys(carrierRe).find((k) => carrierRe[k].test(to[1]));
+  if (op === 'warehouse' && value) value = value[0].toUpperCase() + value.slice(1);
+  const st = ORDER_STATUSES.filter((s) => new RegExp(`\\b${s.toLowerCase()}\\b`).test(t) || (s === 'Held' && /\bheld\b/.test(t) && !(op === 'hold' && value === 'hold')));
+  if (st.length) filter.statuses = st;
+  const wh = WAREHOUSES.filter((w) => new RegExp(`\\b${w.toLowerCase()}\\b(?! warehouse\\b)`).test(t) || new RegExp(`\\b${w.toLowerCase()} (warehouse|orders)\\b`).test(t)).filter((w) => !(op === 'warehouse' && w === value));
+  if (wh.length) filter.warehouses = wh;
+  const from = t.match(op === 'carrier' ? /\b(?:from|currently on|shipping with|that use|using)\s+(dhl( express)?|ups|royal mail|fed ?ex)\b/ : /\b(?:from|on|currently on|shipping with|that use|using|with)\s+(dhl( express)?|ups|royal mail|fed ?ex)\b/); if (from) filter.carriers = [Object.keys(carrierRe).find((k) => carrierRe[k].test(from[1]))];
+  const over = t.match(/\b(?:over|above|more than|at least)\s*\$?\s*([\d,]+)/); if (over) filter.value_min = Number(over[1].replace(/,/g, ''));
+  const under = t.match(/\b(?:under|below|less than|at most)\s*\$?\s*([\d,]+)/); if (under) filter.value_max = Number(under[1].replace(/,/g, ''));
+  if (op && op.startsWith('tidy') && !ids.length && !st.length && !wh.length) filter[op === 'tidy-carrier' ? 'needs_tidy_carrier' : 'needs_tidy'] = true;
+  return { op, value, filter, explanation: 'Read by the built-in parser.' };
+}
+
+// ---- bring your own orders (CSV)
+export function parseCSV(text) {
+  const rows = []; let row = [], cell = '', q = false; const s = String(text || '').replace(/\r/g, '');
+  for (let i = 0; i < s.length; i++) {
+    const c = s[i];
+    if (q) { if (c === '"' && s[i + 1] === '"') { cell += '"'; i++; } else if (c === '"') q = false; else cell += c; }
+    else if (c === '"') q = true; else if (c === ',') { row.push(cell); cell = ''; } else if (c === '\n') { row.push(cell); rows.push(row); row = []; cell = ''; } else cell += c;
+  }
+  if (cell || row.length) { row.push(cell); rows.push(row); }
+  return rows.filter((r) => r.some((x) => x.trim()));
+}
+export function importOrders(S, userId, csv) {
+  const user = typeof userId === 'string' ? USERS[userId] : userId; const rows = parseCSV(csv);
+  if (rows.length < 2) return { ok: false, reason: 'Paste a header row and at least one order.' };
+  const head = rows[0].map((h_) => h_.trim().toLowerCase().replace(/[^a-z]/g, ''));
+  const col = (names) => head.findIndex((h_) => names.includes(h_));
+  const ci = { id: col(['id', 'order', 'orderid', 'ordernumber', 'reference']), customer: col(['customer', 'client', 'name', 'company']), status: col(['status', 'state']), warehouse: col(['warehouse', 'site', 'location', 'depot']), carrier: col(['carrier', 'courier', 'shipper']), postcode: col(['postcode', 'zip', 'zipcode', 'postalcode']), value: col(['value', 'amount', 'total', 'ordervalue']) };
+  if (ci.id < 0) return { ok: false, reason: 'The CSV needs an order ID column (for example "id" or "order").' };
+  const out = [], issues = [];
+  for (const [i, r] of rows.slice(1, 201).entries()) {
+    const g = (k) => (ci[k] >= 0 ? String(r[ci[k]] ?? '').trim() : '');
+    const id = g('id').slice(0, 20); if (!id) { issues.push(`Row ${i + 2}: no order ID, skipped.`); continue; }
+    const status = oneOf(g('status'), ORDER_STATUSES) || 'Processing'; if (g('status') && !oneOf(g('status'), ORDER_STATUSES)) issues.push(`Row ${i + 2}: unknown status "${g('status')}", set to Processing.`);
+    const wh = oneOf(g('warehouse'), WAREHOUSES) || WAREHOUSES[0];
+    out.push({ id, customer: g('customer').slice(0, 50) || 'Customer', status, warehouse: wh, carrier: g('carrier').slice(0, 30), postcode: g('postcode').slice(0, 12), value: Number(String(g('value')).replace(/[^0-9.]/g, '')) || 0 });
+  }
+  if (!out.length) return { ok: false, reason: 'No orders could be read from that CSV.' };
+  S.orders = out; S.imported = true; log(S, user, 'bulk', `Loaded ${out.length} order${out.length === 1 ? '' : 's'} from a pasted CSV${issues.length ? ` (${issues.length} note${issues.length === 1 ? '' : 's'})` : ''}.`);
+  return { ok: true, count: out.length, issues: issues.slice(0, 8), message: `Loaded ${out.length} order${out.length === 1 ? '' : 's'}. ${rows.length - 1 > 200 ? 'Only the first 200 are used. ' : ''}Try a command or a bulk update on them.` };
+}
+export function restoreOrders(S, userId) { const user = typeof userId === 'string' ? USERS[userId] : userId; S.orders = seedOrders(); S.imported = false; log(S, user, 'bulk', 'Restored the sample orders.'); return { ok: true, message: 'Sample orders restored.' }; }
+
+// ---- context for an AI briefing on a work item
+export function briefContext(S, it) {
+  const o = it.orderId ? orderOf(S, it.orderId) : null;
+  return { id: it.id, type: it.type, title: it.title, status: STATUS_LABEL[it.status], priority: it.priority, overdue_days: Math.max(0, daysLate(it.due)), due: fmtDate(it.due), owner: it.owner ? USERS[it.owner].name : 'unassigned',
+    amount: it.amount ?? null, purchase_order: it.poAmount ?? null, new_postcode: it.newValue ?? null, rejection: it.rejection, order: o ? { id: o.id, customer: o.customer, status: o.status, value: o.value, postcode: o.postcode } : null,
+    approval_rule: whyLevel(S, it), next_step: nextStep(S, it), rules: { no_approval_up_to: S.rules.autoApprove, team_lead_up_to: S.rules.leadLimit }, history: itemHistory(S, it.id).slice(0, 6).map((e) => `${e.t} ${e.who}: ${e.text}`) };
+}

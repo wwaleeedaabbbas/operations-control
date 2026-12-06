@@ -5,6 +5,10 @@ It is linked from the Services page next to the overview video.
 
 ## What it shows
 
+- **Plain-English commands**: "Put all South orders over $300 on hold" becomes a bulk-update plan that is checked strictly against the allowed operations and values, then shown in the normal review. The AI never applies anything: limits, approvals and typed confirmations still apply.
+- **AI briefings** on each work item: a summary, risks, the recommended next step and a ready-to-use note.
+- **Bring your own orders** as a CSV (common column names, quotes and messy values are handled), and restore the sample at any time.
+
 A control center for a fictional fulfilment company, **Kestrel Fulfilment**, with three roles: an operations agent, a team lead and the operations manager.
 The sample date is fixed at 1 Dec 2026 so overdue dates are always the same.
 
@@ -23,13 +27,27 @@ Five guided walk-throughs play real actions through the same rules as a click.
 
 ## What it is not
 
-Fixed rules on invented data. No real money moves, nothing is stored, and there is no server, login or database. Nothing leaves the browser.
-A live control center uses the client's own records, queues, approval rules, roles and brand, and connects to their systems.
+Invented sample data, and a public demo: please do not paste confidential material. The AI only sees what each feature sends it (described above), and a person stays in control of every action.
+
+## AI setup (Gemini, with OpenRouter as fallback)
+
+The page calls `/api/ai`, a small Vercel function in `api/ai.js` (shared provider code in `api/_llm.js`). Keys are set in Vercel, never in the code:
+
+| Variable | Where to get it | Notes |
+| --- | --- | --- |
+| `GEMINI_API_KEY` | Google AI Studio | Primary. Model: `GEMINI_MODEL` (optional, default `gemini-flash-latest`) |
+| `OPENROUTER_API_KEY` | openrouter.ai | Used when Gemini fails or is rate limited. Model: `OPENROUTER_MODEL` (optional, default `openrouter/free`) |
+
+Vercel: Project → Settings → Environment Variables → add the keys for Production → redeploy. With no keys the demo still works: it shows "AI off" and uses its built-in engine.
+
+Safeguards: prompts are fixed on the server and user content is treated as data; inputs are size-capped; only same-site requests are accepted; a best-effort rate limit applies per visitor; nothing is logged.
+
+Local preview with the AI: put the keys in `.env.local` (git-ignored) and run `npm start`. To test the screens without keys, run with `AI_MOCK=1`, which returns canned answers (never set this on Vercel).
 
 ## Run it
 
 ```sh
-npm test        # engine tests (Node 20+)
+npm test        # engine and AI-integration tests (Node 20+)
 npm start       # http://127.0.0.1:5180  (set PORT to change)
 ```
 
@@ -40,6 +58,8 @@ No dependencies and no build step. The site is the `public/` folder; `vercel.jso
 | File | Purpose |
 | --- | --- |
 | `public/engine.js` | Queues, approval levels, ownership, bulk preview and apply, limits, confirmations, undo, rules, record, walk-throughs |
+| `api/ai.js`, `api/_llm.js` | The AI endpoint: fixed prompts, validation, Gemini then OpenRouter, rate limit |
+| `public/ai-client.js` | Browser side of the AI calls |
 | `public/app.js` | Builds the page with safe DOM calls (typed text is never inserted as HTML) |
 | `public/index.html`, `public/styles.css` | The page, in the Pixel AI Solutions style |
 | `tests/engine.test.mjs` | Checks approval levels, four-eyes, ownership, bulk review, limits, stale rows, undo, confirmations, rules and every walk-through |
