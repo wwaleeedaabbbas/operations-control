@@ -7,6 +7,7 @@
   <meta name="description" content="Operations control center interactive workflow demo by Pixel AI Solutions. Sample data only.">
   <link rel="icon" href="/pixel-p.svg" type="image/svg+xml">
   <link rel="stylesheet" href="/styles.css">
+  <link rel="stylesheet" href="/theme.css">
 </head>
 <body>
   <header class="pxd pxd-brand">
@@ -21,7 +22,7 @@
       <p>Try an operations control center. Work a queue as an agent, send items for approval, review a bulk update before it is applied, and see how roles, limits and confirmations keep every change traceable.</p>
     </section>
     <ol class="pxd-steps"><li>Choose your role</li><li>Work items, approve, bulk update</li><li>Check the record</li></ol>
-    <p class="pxd-sample-note">Type a command in plain English and an AI model (Google Gemini, with OpenRouter as backup) turns it into a bulk-update plan. Every row is then shown for review, and your role limits, approvals and typed confirmations still apply: the AI never changes anything by itself. The AI also briefs you on each work item and drafts a note. If the AI is unavailable, a built-in parser reads common commands. Kestrel Fulfilment and its orders are invented (fixed sample date 1 Dec 2026), and you can paste your own orders as a CSV; a small sample of them is sent to the AI with each command. No real money moves and nothing leaves the browser except those AI requests.</p>
+    <p class="pxd-sample-note">Type a command in plain English and an AI model (Claude on AWS Bedrock, with OpenRouter and Google Gemini as fallbacks) turns it into a bulk-update plan. Every row is then shown for review, and your role limits, approvals and typed confirmations still apply: the AI never changes anything by itself. The AI also briefs you on each work item and drafts a note. If the AI is unavailable, a built-in parser reads common commands. Kestrel Fulfilment and its orders are invented (fixed sample date 1 Dec 2026), and you can paste your own orders as a CSV; a small sample of them is sent to the AI with each command. No real money moves and nothing leaves the browser except those AI requests.</p>
 
     <div class="pxd-columns">
       <aside class="pxd-panel" aria-labelledby="who-title">
@@ -37,10 +38,11 @@
 
       <section class="pxd-stage" aria-label="Operations control center">
         <div class="pxd-caption" id="caption" role="status" aria-live="polite" hidden></div>
-        <div class="oc" id="portal"></div>
+        <div class="oc" id="portal" data-url="control.northbridge.internal/queue"></div>
       </section>
     </div>
   </main>
+  <script src="/shell.js" defer></script>
   <script type="module" src="/app.js"></script>
 </body>
 </html>

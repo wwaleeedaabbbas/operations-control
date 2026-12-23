@@ -2,9 +2,9 @@
 //   {task:'plan',  command, sample:[orders], options:{ops, carriers, warehouses, statuses}} -> a structured bulk-update plan (never applied here)
 //   {task:'brief', item:{...}}                                                            -> a short briefing on a work item with a drafted note
 // GET /api/ai -> which providers are set up.
-import { callLLM, parseJSON, allow, readBody, send, clip, clientIp, sameOrigin, providers } from './_llm.js';
+import { callLLM, parseJSON, allow, readBody, send, clip, clientIp, sameOrigin, providers, hasProvider } from './_llm.js';
 
-export const config = { maxDuration: 30 };
+export const config = { maxDuration: 60 };
 
 const OPS = { 'tidy-carrier': 'tidy carrier names (fix spelling and capitals)', 'tidy-postcode': 'tidy postcodes (capitals and spacing)', carrier: 'set the carrier', warehouse: 'move to a warehouse', hold: 'put on hold or release from hold', cancel: 'cancel orders (destructive)' };
 
@@ -37,7 +37,7 @@ export default async function handler(req, res) {
   if (req.method === 'GET') return send(res, 200, { ok: true, providers: providers() });
   if (req.method !== 'POST') return send(res, 405, { ok: false, reason: 'method' });
   if (!sameOrigin(req)) return send(res, 403, { ok: false, reason: 'origin' });
-  const p = providers(); if (!p.gemini && !p.openrouter) return send(res, 503, { ok: false, reason: 'no_key' });
+  if (!hasProvider()) return send(res, 503, { ok: false, reason: 'no_key' });
   if (!allow(clientIp(req))) return send(res, 429, { ok: false, reason: 'rate_limited' });
   let b; try { b = await readBody(req); } catch { return send(res, 400, { ok: false, reason: 'bad_body' }); }
   try {
