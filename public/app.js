@@ -157,7 +157,7 @@ function bulkPanel() {
         need ? h('div', { class: 'oc-actions' }, field(confirmKey, { type: 'text', class: 'oc-input grow', placeholder: `Type ${need} to confirm`, 'aria-label': 'Type to confirm', autocomplete: 'off' })) : null,
         h('div', { class: 'oc-actions' }, h('button', { type: 'button', class: 'oc-btn' + (def.destructive ? ' danger' : ''), disabled: !pv.willChange || !!pv.error, onclick: () => run('bulkApply', { op, value: opValue, ids, confirm: drafts[confirmKey] }, () => { picked.clear(); drafts[confirmKey] = ''; }) },
           def.destructive ? `Cancel ${pv.willChange} order${pv.willChange === 1 ? '' : 's'}` : pv.over ? `Send ${pv.willChange} changes for approval` : `Apply ${pv.willChange} change${pv.willChange === 1 ? '' : 's'}`))]
-        : h('p', { class: 'oc-empty', style: 'margin-top:10px' }, 'Select orders on the left to see exactly what would change.'),
+        : h('p', { class: 'oc-empty', style: 'margin-top:10px' }, 'Select orders in the list to see exactly what would change.'),
       h('p', { class: 'oc-hint' }, 'Nothing is changed until you apply. Locked orders (shipped, delivered, cancelled) are always skipped, with the reason.'))),
   ];
 }
@@ -246,14 +246,15 @@ async function walk(sc) {
     const st = sc.steps[i]; who = st.as; tab = st.tab || tab; if (st.select) sel = st.select; toast = null;
     if (st.payload?.op) { op = st.payload.op; opValue = st.payload.value || ''; picked = new Set(typeof st.payload.ids === 'function' ? st.payload.ids(S) : st.payload.ids); }
     const cap = $('caption'); cap.hidden = false; cap.replaceChildren(h('small', null, `${sc.title} · step ${i + 1} of ${sc.steps.length}`), st.caption);
-    render(); await wait(1700); if (my !== token) return;
+    render(); await PXT.lead(st); if (my !== token) return;
     const res = runStep(S, st); if (st.action) toast = { ok: res.ok, text: res.ok ? res.message : res.reason };
     if (res.ok && st.payload?.op) picked = new Set();
-    render(); await wait(2400); if (my !== token) return;
+    render(); await PXT.hold(); if (my !== token) return;
   }
-  const cap = $('caption'); cap.replaceChildren(h('small', null, 'Walk-through finished'), 'Now try it yourself: work an item, select orders for a bulk update, or switch roles on the left.'); render();
+  const cap = $('caption'); cap.replaceChildren(h('small', null, 'Walk-through finished'), 'Now try it yourself: work an item, select orders for a bulk update, or switch roles.'); render();
 }
 
 $('reset').addEventListener('click', () => { stopWalk(); S = newState(); who = 'maya'; tab = 'queue'; toast = null; drafts = {}; picked = new Set(); lane = 'all'; mine = false; sel = 'W-101'; op = 'tidy-carrier'; opValue = ''; render(); });
 render();
 aiStatus().then((st) => { AI = { ...st, checked: true }; render(); const it = S.items.find((x) => x.id === sel); if (it && AI.live && !briefs[it.id] && it.status !== 'done') brief(it); });
+addEventListener('pxt:stop', stopWalk);
