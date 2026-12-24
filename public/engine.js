@@ -413,6 +413,6 @@ export function restoreOrders(S, userId) { const user = typeof userId === 'strin
 export function briefContext(S, it) {
   const o = it.orderId ? orderOf(S, it.orderId) : null;
   return { id: it.id, type: it.type, title: it.title, status: STATUS_LABEL[it.status], priority: it.priority, overdue_days: Math.max(0, daysLate(it.due)), due: fmtDate(it.due), owner: it.owner ? USERS[it.owner].name : 'unassigned',
-    amount: it.amount ?? null, purchase_order: it.poAmount ?? null, new_postcode: it.newValue ?? null, rejection: it.rejection, order: o ? { id: o.id, customer: o.customer, status: o.status, value: o.value, postcode: o.postcode } : null,
+    currency: 'USD', amount: it.amount ?? null, purchase_order: it.poAmount ?? null, new_postcode: it.newValue ?? null, rejection: it.rejection, order: o ? { id: o.id, customer: o.customer, status: o.status, value: o.value, postcode: o.postcode } : null,
     approval_rule: whyLevel(S, it), next_step: nextStep(S, it), rules: { no_approval_up_to: S.rules.autoApprove, team_lead_up_to: S.rules.leadLimit }, history: itemHistory(S, it.id).slice(0, 6).map((e) => `${e.t} ${e.who}: ${e.text}`) };
 }
